@@ -21,3 +21,24 @@ $$H = -\sum_{i : c_i > 0} P(i) \log_2 P(i)$$
 By convention, $\lim_{p \to 0^+} p \log_2 p = 0$, so zero-frequency byte values contribute nothing to the sum.
 
 From an OS security perspective, high entropy alone does not prove malicious encryption because legitimate compressed or encrypted files can also have high entropy. Combining per-file entropy checks with **safe filesystem operations** (avoiding symlink traversal) and **temporal multi-file jump tracking** provides a stronger signal for rapid mass-encryption activity inside a directory.
+---
+
+## Core Implementation in `detector.c`
+
+I implemented the three core functions declared in `detector.h` with defensive input validation and safe POSIX file handling:
+
+### 1. `shannon_entropy(const uint8_t *buf, size_t len)`
+* Returns `0.0` immediately when `buf == NULL` or `len == 0`.
+* Counts byte frequencies across the 256 possible byte values (`0..255`) using a `size_t counts[256]` array.
+* Computes $H = -\sum P(i) \log_2 P(i)$ using `log2()` for bytes with non-zero frequency, normalizing `-0.0` to `0.0`.
+
+### 2. `looks_encrypted(const char *path, double threshold)`
+* Checks `path` and inspects file metadata with `lstat()` without following symbolic links.
+* Returns `-1` if `path == NULL`, if `lstat()` fails (such as a missing file), if the entry is a symbolic link (`S_ISLNK`), or if it is not a regular file (`!S_ISREG`).
+* Opens regular files using `O_RDONLY | O_NOFOLLOW` and reads up to the first **1 MiB** (`1024 * 1024` bytes), handling partial reads and `EINTR` safely.
+* Returns `0` for empty files (`0` bytes read), and otherwise returns `1` when the computed entropy is greater than or equal to `threshold` (`entropy >= threshold`) or `0` when it is below `threshold`.
+
+### 3. `scan_dir(const char *dir, double threshold, char **flagged, size_t max)`
+* Returns `0` immediately if `dir == NULL`, `flagged == NULL`, `max == 0`, or if the directory cannot be opened with `opendir()`.
+* Iterates only over direct entries in `dir` (non-recursive) while skipping `.` and `..`.
+* Builds each entry's full path safely, calls `looks_encrypted()`, allocates a copy of the path string on the heap when `looks_encrypted()` returns `1`, stops once `count == max` so `flagged` never exceeds its capacity, and returns the number of flagged files.
