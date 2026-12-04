@@ -42,3 +42,24 @@ I implemented the three core functions declared in `detector.h` with defensive i
 * Returns `0` immediately if `dir == NULL`, `flagged == NULL`, `max == 0`, or if the directory cannot be opened with `opendir()`.
 * Iterates only over direct entries in `dir` (non-recursive) while skipping `.` and `..`.
 * Builds each entry's full path safely, calls `looks_encrypted()`, allocates a copy of the path string on the heap when `looks_encrypted()` returns `1`, stops once `count == max` so `flagged` never exceeds its capacity, and returns the number of flagged files.
+---
+
+## Bonus Task: Rapid Low-to-High Entropy Jump Detection
+
+To detect a directory where multiple files jump from low entropy to high entropy within a short time window—a common behavior when ransomware encrypts files in place—I added a stateful tracking mechanism in `detector.c`:
+
+* **`EntropyTracker` state store**
+  * Allocates and manages a dynamic list of tracked regular files directly inside a target directory using `lstat()` and `O_NOFOLLOW` (skipping symbolic links and subdirectories).
+  * Stores each tracked file's full `path`, previous entropy (`last_entropy`), timestamp of its most recent jump (`jump_time` measured via `CLOCK_MONOTONIC`), and jump flag (`has_jumped`).
+* **Time-windowed jump evaluation (`track_dir_entropy_jump`)**
+  * Records an initial baseline when a file is observed for the first time without treating new files as jumps.
+  * Marks a jump when a previously observed file transitions from `last_entropy < low_threshold` to `curr_entropy >= high_threshold`.
+  * Counts how many tracked files in the directory have a recorded jump within `window_sec` seconds of the current scan, returning `1` when the count is at least `min_files` and `0` otherwise.
+  ---
+
+## Build, Testing & Verification
+
+The project was built and tested on Kali Linux (`gcc` / `cc` with `-std=c11 -Wall -Wextra -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -lm`):
+
+```bash
+make clean && make test
